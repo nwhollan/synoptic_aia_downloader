@@ -1,12 +1,13 @@
-# Go through the files that were downloaded. Check for QUALTIY metadata flag (non-zero means bad), nan, and max value of images > 1.
-# Note: I noticed a bug where the date 2023-07-19 did not get temporally aligned, manually deleted from 094 and 193 folders... (maybe look for and fix later?)
+# Audit downloaded AIA L1.5 FITS: QUALITY == 0, no NaNs, max > 1.
+# Replace bad files from JSOC alternates, or delete the full day set if none pass.
+# Known issue: some days may lack temporal alignment across bands (e.g. 2023-07-19).
+
 import os
 from astropy.io import fits
 import numpy as np
 from urllib.parse import urljoin
 from get_1p5_data_multi import get_links_from_url, get_time_distance, download_files
 import pandas as pd
-from datetime import datetime
 
 FOLDER_LINKS = 0
 DATA_LINKS = 1
@@ -56,33 +57,13 @@ def build_curr_date_all_wl_files(images_dir, date, wl_list):
         filepaths = sorted(os.listdir(dir_path))
         date_string = date.strftime("%Y%m%d")
         out_dict[wl] = next((os.path.join(images_dir,str(date.year), wl, s) for s in filepaths if date_string in s), None)
-    #print(out_dict)
 
     return out_dict
 
 
 def main():
     images_directory = '/media/faraday/DATA/solar/SDO/AIA/LVL1.5/all'
-    years = [str(year) for year in list(range(2010, 2026))]
     wavelengths = ['094', '171', '193', '304']
-
-    # Psudocode planning:
-
-    # For year in years:
-    #   get 94A_filelist
-    #   for file in filelist:
-    #       get list of all other wavelength files for that given date (save into dictionary that maps wl to filepath: curr_date_all_wl_files)
-    #       for wl in curr_date_all_wl_files.keys()
-    #           check that curr_date_all_wl_files[wl] is of suitable quality
-    #           if yes, move on.
-    #           if no
-    #               get sorted list of potential replacement files.
-    #               all_good_flag = 1
-    #               one by one, download, open, and check quality
-    #                   if bad, delete and move on
-    #                   if good, delete old file, and move new file into proper folder.
-    #                   if no replacement files are good, delete all files in curr_date_all_wl_files.values() and break out of loop.
-
 
     for date in pd.date_range(pd.to_datetime("2010-05-13"), pd.to_datetime("2025-09-05")):
         curr_date_all_wl_files = build_curr_date_all_wl_files(images_directory, date, wavelengths)
@@ -134,77 +115,8 @@ def main():
                     print(f"Dictionary in its current state: {curr_date_all_wl_files}")
                     break
         print(curr_date_all_wl_files)
-                
-
-    #                 print(f"Bad Quality: {filename}")elif np.sum(np.isnan(AIA_lvl1_data)) > 0:
-    #                 print(f"Nan values: {filepath}")
-    #             elif np.max(AIA_lvl1_data) < 1:
-            # if quality of filepath img good, continue.
-            # else
-            #   
-
-
-    # for year in years:
-    #     year_wl_path = os.path.join(images_directory, year, '094')
-    #     for filename in sorted(os.listdir(year_wl_path)):
-    #         curr_date = filename[3:11]
-    #         print(curr_date)
-    #         #IMPLEMENT function: build_curr_date_all_wl_files
-
-
-    # for year in years:
-    #     for wl in wavelengths:
-    #         year_wl_path = os.path.join(images_directory, year, wl)
-
-    #         for filename in sorted(os.listdir(year_wl_path)):
-    #             with fits.open(os.path.join(year_wl_path, filename)) as hdul:  # open a FITS file
-    #                 AIA_lvl1_metadata = hdul[1].header
-    #                 AIA_lvl1_data = hdul[1].data
-    #             if AIA_lvl1_metadata['QUALITY'] != 0:
-    #                 print(f"Bad Quality: {filename}")
-    #             elif np.sum(np.isnan(AIA_lvl1_data)) > 0:
-    #                 print(f"Nan values: {filepath}")
-    #             elif np.max(AIA_lvl1_data) < 1:
-    #                 print(f"Max value less than 1: {filepath}")
-
-                    # Get a sorted list for that wavelength of files closest to 1952:
-                    # wl = filename.split('_')[-1][:4]
-                    # year = filename[3:7]
-                    # month = filename[7:9]
-                    # day = filename[9:11]
-                    # potential_replacement_file_urls = get_files_for_wavelength_and_day(wl, year, month, day)
-                    # print(potential_replacement_file_urls)
-
-                    # found_flag = 0
-                    # for url in potential_replacement_file_urls[1:]:
-                    #     print(url)
-                        
-                    #     download_files([url], './tmp')
-                    #     potential_replacement_filepath = os.path.join('./tmp', url.split("/")[-5], url.split("/")[-1][-8:-5], url.split("/")[-1])
-                    #     with fits.open(potential_replacement_filepath) as hdul:  # open a FITS file
-                    #         potential_replacement_metadata = hdul[1].header
-                    #         potential_replacement_data = hdul[1].data
-                    #     if AIA_lvl1_metadata['QUALITY'] == 0 and np.sum(np.isnan(AIA_lvl1_data)) == 0 and np.max(AIA_lvl1_data) > 1:
-                    #         print(potential_replacement_filepath)
-
-                    #     quit()
-
-                        # download file at url into tmp folder
-                        # if it is of usable quality (passes the three tests):
-                            # move into appropriate folder, delete "filename" (old fits file)
-                            # set found_flag = 1
-                        # if not, 
-                            # delete from tmp folder and move onto next one.
-                    # if found_flag = 0:
-                        # Look for and delete fits files in other wavelength for this specific day (not all data exists).
-
 
 
 if __name__ == '__main__':
     main()
-
-                
-                
-
-
 
