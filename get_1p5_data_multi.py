@@ -151,6 +151,44 @@ def get_time_distance(time_str1, time_str2):
     return abs(mins1 - mins2)
 
 
+def find_closest_files_for_day(
+    day_url,
+    desired_wavelengths,
+    target_time,
+    time_window=TIME_WINDOW,
+):
+    """
+    For one JSOC YYYY/MM/DD/ URL, pick the FITS per wavelength closest to target_time.
+
+    Scans hour folders in time_window that exist for that day. Returns a dict mapping
+    each wavelength code to a full FITS URL, or None if no file was found for that band.
+    """
+    closest_file_dict = {wl: None for wl in desired_wavelengths}
+    available_time_folders = [
+        time_link["href"]
+        for time_link in get_links_from_url(day_url, FOLDER_LINKS)
+    ]
+
+    for hour_folder in time_window:
+        if hour_folder not in available_time_folders:
+            continue
+        hour_url = urljoin(day_url, hour_folder)
+        hour_file_links = get_links_from_url(hour_url, DATA_LINKS)
+        for file_link in hour_file_links:
+            href = file_link["href"]
+            curr_filename_wl = href.split("_")[-1][:4]
+            curr_filename_time = href.split("_")[1]
+            if curr_filename_wl not in desired_wavelengths:
+                continue
+            current_best = closest_file_dict[curr_filename_wl]
+            if current_best is None or get_time_distance(
+                curr_filename_time, target_time
+            ) < get_time_distance(current_best.split("_")[-2], target_time):
+                closest_file_dict[curr_filename_wl] = urljoin(hour_url, href)
+
+    return closest_file_dict
+
+
 def parse_wavelengths(wavelengths_str):
     """Parse comma-separated JSOC wavelength codes (e.g. '0094,0171') into a tuple."""
     wavelengths = []
@@ -211,30 +249,11 @@ def main():
             day_links = get_links_from_url(year_month_url, FOLDER_LINKS)
 
             for day_link in day_links:
-                closest_file_dict = {wl: None for wl in desired_wavelengths}
                 print("      {}".format(day_link['href']))
-                year_month_day_url = urljoin(year_month_url, day_link['href'])
-                available_time_folders = [
-                    time_link['href']
-                    for time_link in get_links_from_url(year_month_day_url, FOLDER_LINKS)
-                ]
-
-                for hour_folder in TIME_WINDOW:
-                    if hour_folder not in available_time_folders:
-                        continue
-                    hour_url = urljoin(year_month_day_url, hour_folder)
-                    hour_file_links = get_links_from_url(hour_url, DATA_LINKS)
-                    for file_link in hour_file_links:
-                        href = file_link['href']
-                        curr_filename_wl = href.split('_')[-1][:4]
-                        curr_filename_time = href.split('_')[1]
-                        if curr_filename_wl not in desired_wavelengths:
-                            continue
-                        current_best = closest_file_dict[curr_filename_wl]
-                        if current_best is None or get_time_distance(
-                            curr_filename_time, target_time
-                        ) < get_time_distance(current_best.split("_")[-2], target_time):
-                            closest_file_dict[curr_filename_wl] = urljoin(hour_url, href)
+                day_url = urljoin(year_month_url, day_link['href'])
+                closest_file_dict = find_closest_files_for_day(
+                    day_url, desired_wavelengths, target_time
+                )
 
                 if None not in closest_file_dict.values():
                     print(closest_file_dict)
