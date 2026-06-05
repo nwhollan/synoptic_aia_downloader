@@ -106,7 +106,7 @@ def main():
                 # go through alternates, downloading and checking quality.
                 found_alternate_bool = 0
                 for url in alternates:
-                    download_files([url], './tmp')
+                    download_files([url], './tmp', skip_existing=False)
                     potential_replacement_filepath = os.path.join('./tmp', url.split("/")[-5], url.split("/")[-1][-8:-5], url.split("/")[-1])
                     with fits.open(potential_replacement_filepath) as hdul:  # open a FITS file
                         potential_replacement_metadata = hdul[1].header
