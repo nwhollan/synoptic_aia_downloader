@@ -225,6 +225,11 @@ def parse_args():
             f"(default: {','.join(DESIRED_WAVELENGTHS)})"
         ),
     )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="List files that would be downloaded without writing to disk",
+    )
     return parser.parse_args()
 
 
@@ -233,6 +238,9 @@ def main():
     download_dir = args.download_dir
     target_time = args.target_time
     desired_wavelengths = parse_wavelengths(args.wavelengths)
+
+    if args.dry_run:
+        print("DRY RUN — no files will be downloaded")
 
     year_links = get_links_from_url(SYNOPTIC_BASE_URL, FOLDER_LINKS)
 
@@ -256,8 +264,17 @@ def main():
                 )
 
                 if None not in closest_file_dict.values():
-                    print(closest_file_dict)
-                    download_files(closest_file_dict.values(), download_dir)
+                    if args.dry_run:
+                        for url in closest_file_dict.values():
+                            dest_path = local_path_for_jsoc_url(url, download_dir)
+                            if wavelength_already_downloaded(url, download_dir):
+                                print(f"[dry-run] skip existing: {dest_path}")
+                            else:
+                                print(f"[dry-run] would download: {url}")
+                                print(f"            -> {dest_path}")
+                    else:
+                        print(closest_file_dict)
+                        download_files(closest_file_dict.values(), download_dir)
 
 if __name__ == "__main__":
     main()
