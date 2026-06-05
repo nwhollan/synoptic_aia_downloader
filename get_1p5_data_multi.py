@@ -1,6 +1,7 @@
 # Download AIA L1.5 synoptic FITS from JSOC: per day, pick each wavelength closest to 19:52 UT
 # across hour folders H1200–H2300, then download when all requested wavelengths are present.
 
+import argparse
 import os
 import requests
 from bs4 import BeautifulSoup
@@ -149,7 +150,52 @@ def get_time_distance(time_str1, time_str2):
     mins2 = int(time_str2[:2]) * 60 + int(time_str2[2:])
     return abs(mins1 - mins2)
 
+
+def parse_wavelengths(wavelengths_str):
+    """Parse comma-separated JSOC wavelength codes (e.g. '0094,0171') into a tuple."""
+    wavelengths = []
+    for code in wavelengths_str.split(","):
+        code = code.strip()
+        if not code:
+            continue
+        if code.isdigit():
+            wavelengths.append(code.zfill(4))
+        else:
+            wavelengths.append(code)
+    return tuple(wavelengths)
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(
+        description="Download AIA L1.5 synoptic FITS (closest to target time per day)."
+    )
+    parser.add_argument(
+        "--download-dir",
+        default=DOWNLOAD_DIR,
+        help=f"Root download directory (default: {DOWNLOAD_DIR})",
+    )
+    parser.add_argument(
+        "--target-time",
+        default=TARGET_TIME,
+        help=f"Target UT time HHMM for closest-file selection (default: {TARGET_TIME})",
+    )
+    parser.add_argument(
+        "--wavelengths",
+        default=",".join(DESIRED_WAVELENGTHS),
+        help=(
+            "Comma-separated JSOC wavelength codes "
+            f"(default: {','.join(DESIRED_WAVELENGTHS)})"
+        ),
+    )
+    return parser.parse_args()
+
+
 def main():
+    args = parse_args()
+    download_dir = args.download_dir
+    target_time = args.target_time
+    desired_wavelengths = parse_wavelengths(args.wavelengths)
+
     year_links = get_links_from_url(SYNOPTIC_BASE_URL, FOLDER_LINKS)
 
     for year_link in year_links:
@@ -165,7 +211,7 @@ def main():
             day_links = get_links_from_url(year_month_url, FOLDER_LINKS)
 
             for day_link in day_links:
-                closest_file_dict = {wl: None for wl in DESIRED_WAVELENGTHS}
+                closest_file_dict = {wl: None for wl in desired_wavelengths}
                 print("      {}".format(day_link['href']))
                 year_month_day_url = urljoin(year_month_url, day_link['href'])
                 available_time_folders = [
@@ -182,17 +228,17 @@ def main():
                         href = file_link['href']
                         curr_filename_wl = href.split('_')[-1][:4]
                         curr_filename_time = href.split('_')[1]
-                        if curr_filename_wl not in DESIRED_WAVELENGTHS:
+                        if curr_filename_wl not in desired_wavelengths:
                             continue
                         current_best = closest_file_dict[curr_filename_wl]
                         if current_best is None or get_time_distance(
-                            curr_filename_time, TARGET_TIME
-                        ) < get_time_distance(current_best.split("_")[-2], TARGET_TIME):
+                            curr_filename_time, target_time
+                        ) < get_time_distance(current_best.split("_")[-2], target_time):
                             closest_file_dict[curr_filename_wl] = urljoin(hour_url, href)
 
                 if None not in closest_file_dict.values():
                     print(closest_file_dict)
-                    download_files(closest_file_dict.values(), DOWNLOAD_DIR)
+                    download_files(closest_file_dict.values(), download_dir)
 
 if __name__ == "__main__":
     main()
