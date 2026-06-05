@@ -13,27 +13,12 @@ REQUEST_TIMEOUT = 120  # seconds for JSOC HTTP requests
 
 SYNOPTIC_BASE_URL = "https://jsoc1.stanford.edu/data/aia/synoptic/"
 DOWNLOAD_DIR = "/media/faraday/DATA/solar/SDO/AIA/LVL1.5/all"
-START_YEAR = 2022
-END_YEAR = 2025
 TARGET_TIME = "1952"  # 19:52 UT
 DESIRED_WAVELENGTHS = ("0094", "0171", "0193", "0304")
 TIME_WINDOW = (
     "H1200/", "H1300/", "H1400/", "H1500/", "H1600/", "H1700/",
     "H1800/", "H1900/", "H2000/", "H2100/", "H2200/", "H2300/",
 )
-SKIP_YEAR_HREF = "2022/"  # skip months before MIN_MONTH_FOR_SKIP_YEAR for this year only
-MIN_MONTH_FOR_SKIP_YEAR = 4
-
-def is_desired_year_folder(start_year, end_year, folder_name):
-    """
-    Return True if folder_name is a JSOC year directory (e.g. "2022/") whose year
-    is between start_year and end_year, inclusive.
-    """
-    try:
-        year = int(folder_name.rstrip("/"))
-    except ValueError:
-        return False
-    return start_year <= year <= end_year
 
 def get_links_from_url(url, link_type):
     """
@@ -89,22 +74,57 @@ def local_path_for_jsoc_url(url, download_dir):
     return os.path.join(download_dir, year, wl_folder, basename)
 
 
-def download_files(urls, download_dir):
+def wavelength_already_downloaded(url, download_dir):
+    """
+    Return True if this wavelength folder already contains a file for this day.
+
+    Matches on the YYYYMMDD substring in filenames (e.g. sdoaia20220415_...).
+    """
+    basename = url.split("/")[-1]
+    date_str = basename[6:14]
+    year = url.split("/")[-5]
+    wl_folder = basename[-8:-5]
+    wl_dir = os.path.join(download_dir, year, wl_folder)
+    if not os.path.isdir(wl_dir):
+        return False
+    return any(date_str in filename for filename in os.listdir(wl_dir))
+
+
+def download_files(urls, download_dir, skip_existing=True):
     """
     Download multiple JSOC FITS URLs into download_dir in parallel.
 
     Args:
-        urls: Iterable of full FITS URLs.
+        urls: Iterable of full FITS URLs (typically one day, all wavelengths).
         download_dir: Root directory; each file is stored under
             {download_dir}/{year}/{wl_folder}/ per local_path_for_jsoc_url.
+        skip_existing: If True, skip individual wavelengths that already have a
+            file for that day; download only missing ones (for reruns).
 
     Raises:
         Any exception from download_file in a worker is re-raised after all
         workers finish.
     """
+    url_list = list(urls)
+    if not url_list:
+        return
+
+    if skip_existing:
+        urls_to_download = [
+            url for url in url_list
+            if not wavelength_already_downloaded(url, download_dir)
+        ]
+        skipped = len(url_list) - len(urls_to_download)
+        if skipped:
+            date_str = url_list[0].split("/")[-1][6:14]
+            print(f"Skipping {skipped} existing wavelength(s) for {date_str}")
+        if not urls_to_download:
+            return
+        url_list = urls_to_download
+
     with ThreadPoolExecutor() as executor:
         futures = []
-        for url in urls:
+        for url in url_list:
             dest_path = local_path_for_jsoc_url(url, download_dir)
             os.makedirs(os.path.dirname(dest_path), exist_ok=True)
             futures.append(executor.submit(download_file, url, dest_path))
@@ -135,19 +155,11 @@ def main():
     for year_link in year_links:
         print(year_link['href'])
 
-        if not is_desired_year_folder(START_YEAR, END_YEAR, year_link['href']):
-            continue
-
         year_url = urljoin(SYNOPTIC_BASE_URL, year_link['href'])
         month_links = get_links_from_url(year_url, FOLDER_LINKS)
 
         for month_link in month_links:
             print("   {}".format(month_link['href']))
-            if (
-                year_link['href'] == SKIP_YEAR_HREF
-                and int(month_link['href'][:-1]) < MIN_MONTH_FOR_SKIP_YEAR
-            ):
-                continue
 
             year_month_url = urljoin(year_url, month_link['href'])
             day_links = get_links_from_url(year_month_url, FOLDER_LINKS)
