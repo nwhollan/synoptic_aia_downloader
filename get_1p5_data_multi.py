@@ -11,6 +11,19 @@ FOLDER_LINKS = 0
 DATA_LINKS = 1
 REQUEST_TIMEOUT = 120  # seconds for JSOC HTTP requests
 
+SYNOPTIC_BASE_URL = "https://jsoc1.stanford.edu/data/aia/synoptic/"
+DOWNLOAD_DIR = "/media/faraday/DATA/solar/SDO/AIA/LVL1.5/all"
+START_YEAR = 2022
+END_YEAR = 2025
+TARGET_TIME = "1952"  # 19:52 UT
+DESIRED_WAVELENGTHS = ("0094", "0171", "0193", "0304")
+TIME_WINDOW = (
+    "H1200/", "H1300/", "H1400/", "H1500/", "H1600/", "H1700/",
+    "H1800/", "H1900/", "H2000/", "H2100/", "H2200/", "H2300/",
+)
+SKIP_YEAR_HREF = "2022/"  # skip months before MIN_MONTH_FOR_SKIP_YEAR for this year only
+MIN_MONTH_FOR_SKIP_YEAR = 4
+
 def is_desired_year_folder(start_year, end_year, folder_name):
     """
     Return True if folder_name is a JSOC year directory (e.g. "2022/") whose year
@@ -117,35 +130,30 @@ def get_time_distance(time_str1, time_str2):
     return abs(mins1 - mins2)
 
 def main():
-    desired_wavelengths = ['0094', '0171', '0193', '0304']
-    time_window = [
-        "H1200/", "H1300/", "H1400/", "H1500/", "H1600/", "H1700/",
-        "H1800/", "H1900/", "H2000/", "H2100/", "H2200/", "H2300/",
-    ]
-    base_url = "https://jsoc1.stanford.edu/data/aia/synoptic/"
-    download_dir = "/media/faraday/DATA/solar/SDO/AIA/LVL1.5/all"
-
-    year_links = get_links_from_url(base_url, FOLDER_LINKS)
+    year_links = get_links_from_url(SYNOPTIC_BASE_URL, FOLDER_LINKS)
 
     for year_link in year_links:
         print(year_link['href'])
 
-        if not is_desired_year_folder(2022, 2025, year_link['href']):
+        if not is_desired_year_folder(START_YEAR, END_YEAR, year_link['href']):
             continue
 
-        year_url = urljoin(base_url, year_link['href'])
+        year_url = urljoin(SYNOPTIC_BASE_URL, year_link['href'])
         month_links = get_links_from_url(year_url, FOLDER_LINKS)
 
         for month_link in month_links:
             print("   {}".format(month_link['href']))
-            if year_link['href'] == "2022/" and int(month_link['href'][:-1]) < 4:
+            if (
+                year_link['href'] == SKIP_YEAR_HREF
+                and int(month_link['href'][:-1]) < MIN_MONTH_FOR_SKIP_YEAR
+            ):
                 continue
 
             year_month_url = urljoin(year_url, month_link['href'])
             day_links = get_links_from_url(year_month_url, FOLDER_LINKS)
 
             for day_link in day_links:
-                closest_file_dict = {wl: None for wl in desired_wavelengths}
+                closest_file_dict = {wl: None for wl in DESIRED_WAVELENGTHS}
                 print("      {}".format(day_link['href']))
                 year_month_day_url = urljoin(year_month_url, day_link['href'])
                 available_time_folders = [
@@ -153,7 +161,7 @@ def main():
                     for time_link in get_links_from_url(year_month_day_url, FOLDER_LINKS)
                 ]
 
-                for hour_folder in time_window:
+                for hour_folder in TIME_WINDOW:
                     if hour_folder not in available_time_folders:
                         continue
                     hour_url = urljoin(year_month_day_url, hour_folder)
@@ -162,17 +170,17 @@ def main():
                         href = file_link['href']
                         curr_filename_wl = href.split('_')[-1][:4]
                         curr_filename_time = href.split('_')[1]
-                        if curr_filename_wl not in desired_wavelengths:
+                        if curr_filename_wl not in DESIRED_WAVELENGTHS:
                             continue
                         current_best = closest_file_dict[curr_filename_wl]
                         if current_best is None or get_time_distance(
-                            curr_filename_time, "1952"
-                        ) < get_time_distance(current_best.split("_")[-2], "1952"):
+                            curr_filename_time, TARGET_TIME
+                        ) < get_time_distance(current_best.split("_")[-2], TARGET_TIME):
                             closest_file_dict[curr_filename_wl] = urljoin(hour_url, href)
 
                 if None not in closest_file_dict.values():
                     print(closest_file_dict)
-                    download_files(closest_file_dict.values(), download_dir)
+                    download_files(closest_file_dict.values(), DOWNLOAD_DIR)
 
 if __name__ == "__main__":
     main()
