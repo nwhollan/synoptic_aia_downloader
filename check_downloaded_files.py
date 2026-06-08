@@ -3,6 +3,7 @@
 # Known issue: some days may lack temporal alignment across bands (e.g. 2023-07-19).
 
 import os
+import shutil
 from astropy.io import fits
 import numpy as np
 from urllib.parse import urljoin
@@ -15,6 +16,7 @@ from get_1p5_data_multi import (
     download_files,
     get_links_from_url,
     get_time_distance,
+    local_path_for_jsoc_url,
 )
 import pandas as pd
 
@@ -99,7 +101,7 @@ def main():
         if any(x is None for x in curr_date_all_wl_files.values()):
             for path in curr_date_all_wl_files.values():
                 if path is not None:
-                    os.system(f"rm {path}")
+                    os.remove(path)
             continue
         
         for filepath in curr_date_all_wl_files.values():
@@ -114,7 +116,7 @@ def main():
                 found_alternate_bool = 0
                 for url in alternates:
                     download_files([url], './tmp', skip_existing=False)
-                    potential_replacement_filepath = os.path.join('./tmp', url.split("/")[-5], url.split("/")[-1][-8:-5], url.split("/")[-1])
+                    potential_replacement_filepath = local_path_for_jsoc_url(url, './tmp')
                     with fits.open(potential_replacement_filepath) as hdul:  # open a FITS file
                         potential_replacement_metadata = hdul[1].header
                         potential_replacement_data = hdul[1].data
@@ -123,22 +125,28 @@ def main():
                         potential_replacement_metadata, potential_replacement_data
                     ):
                         print(f"Deleting : {filepath}")
-                        os.system(f"rm {filepath}")
-                        print(f"Moving file located at: {potential_replacement_filepath} to {os.path.dirname(filepath)}")
-                        os.system(f"mv {potential_replacement_filepath} {os.path.dirname(filepath)}")
-                        curr_date_all_wl_files[filepath.split('/')[-2]] = os.path.join(os.path.dirname(filepath), potential_replacement_filepath.split('/')[-1])
+                        os.remove(filepath)
+                        dest_dir = os.path.dirname(filepath)
+                        print(
+                            f"Moving file located at: {potential_replacement_filepath} "
+                            f"to {dest_dir}"
+                        )
+                        shutil.move(potential_replacement_filepath, dest_dir)
+                        curr_date_all_wl_files[filepath.split('/')[-2]] = os.path.join(
+                            dest_dir, os.path.basename(potential_replacement_filepath)
+                        )
                         found_alternate_bool = 1
                         break
                     else:
                         print(f"deleting {potential_replacement_filepath}")
-                        os.system(f"rm {potential_replacement_filepath}")
+                        os.remove(potential_replacement_filepath)
                 # If no suitable alternate was found, delete all filepaths in curr_date_all_wl_files.values() and break
                 if found_alternate_bool == 0:
                     print("No suitable alternate was found.")
                     print("Delete all files in curr_date_all_wl_files.values()")
                     for path in curr_date_all_wl_files.values():
                         if path is not None:
-                            os.system(f"rm {path}")
+                            os.remove(path)
                     print(f"Dictionary in its current state: {curr_date_all_wl_files}")
                     break
         print(curr_date_all_wl_files)
