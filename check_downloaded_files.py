@@ -6,28 +6,34 @@ import os
 from astropy.io import fits
 import numpy as np
 from urllib.parse import urljoin
-from get_1p5_data_multi import get_links_from_url, get_time_distance, download_files
+from get_1p5_data_multi import (
+    DATA_LINKS,
+    FOLDER_LINKS,
+    SYNOPTIC_BASE_URL,
+    TARGET_TIME,
+    TIME_WINDOW,
+    download_files,
+    get_links_from_url,
+    get_time_distance,
+)
 import pandas as pd
 
-FOLDER_LINKS = 0
-DATA_LINKS = 1
-TIME_WINDOW = ["H1200/", "H1300/", "H1400/", "H1500/", "H1600/", "H1700/", "H1800/", "H1900/", "H2000/", "H2100/", "H2200/", "H2300/"]
 
-# Returns a sorted list of urls by time distance to 1952.
+def is_good_quality(metadata, data):
+    """True if FITS passes QUALITY, NaN, and dynamic-range checks."""
+    return (
+        metadata["QUALITY"] == 0
+        and np.sum(np.isnan(data)) == 0
+        and np.max(data) > 1
+    )
+
+
 def get_files_for_wavelength_and_day(wl, year, month, day):
-    """Calculates and returns a sorted list of urls for a given day and wavelength that are closest to time 1952
-
-    Args:
-        wl (str): 4 digit wavelength string
-        year (str): year string
-        month (str): month string
-        day (str): day string
-
-    Returns:
-        list(str): list of url strings sorted based on time distance from 1952
-    """    
-    base_url = "https://jsoc1.stanford.edu/data/aia/synoptic/"
-    year_month_day_url = urljoin(urljoin(urljoin(base_url, f"{year}/"), f"{month:02d}/"), f"{day:02d}/")
+    """Sorted JSOC URLs for one day/wavelength, nearest to TARGET_TIME first."""
+    year_month_day_url = urljoin(
+        urljoin(urljoin(SYNOPTIC_BASE_URL, f"{year}/"), f"{month:02d}/"),
+        f"{day:02d}/",
+    )
     available_time_folders = [time['href'] for time in get_links_from_url(year_month_day_url, FOLDER_LINKS)]
 
     day_wl_list = []
@@ -37,26 +43,46 @@ def get_files_for_wavelength_and_day(wl, year, month, day):
             year_month_day_hour_files = get_links_from_url(year_month_day_hour_link, DATA_LINKS)
             for filename in year_month_day_hour_files:
                 curr_filename_wl = filename['href'].split('_')[-1][:4]
-                curr_filename_time = filename['href'].split('_')[1]
                 if curr_filename_wl == wl:
                     day_wl_list.append(urljoin(year_month_day_hour_link, filename['href']))
 
-    return sorted(day_wl_list, key=lambda filepath: get_time_distance(filepath.split('_')[-2], '1952'))
+    return sorted(
+        day_wl_list,
+        key=lambda filepath: get_time_distance(filepath.split('_')[-2], TARGET_TIME),
+    )
 
 def build_curr_date_all_wl_files(images_dir, date, wl_list):
-    """builds and returns a dictionary that maps wl string to filepath for a given date, None if doesnt exist
+    """
+    Map wavelength folder name to filepath for one day, or None if missing.
+
+    Expects on-disk layout {images_dir}/{YYYY}/{wl}/ with 3-digit wl folders
+    (e.g. 094, 171) and filenames containing the date as YYYYMMDD.
 
     Args:
-        images_dir (str): directory to images
-        date (string): YYYYMMDD string used to match filepaths
-        wl_list (list(str)): list of wavelength strings to include in the dictionary
-    """  
+        images_dir: Root directory of downloaded FITS.
+        date: pandas Timestamp for the day to match.
+        wl_list: Wavelength folder names to include (e.g. ['094', '171']).
+
+    Returns:
+        dict mapping wl -> filepath or None.
+    """
     out_dict = {wl: None for wl in wl_list}
+    date_string = date.strftime("%Y%m%d")
+    year_dir = os.path.join(images_dir, str(date.year))
+
     for wl in wl_list:
-        dir_path = os.path.join(images_dir, str(date.year), wl)
+        dir_path = os.path.join(year_dir, wl)
+        if not os.path.isdir(dir_path):
+            continue
         filepaths = sorted(os.listdir(dir_path))
-        date_string = date.strftime("%Y%m%d")
-        out_dict[wl] = next((os.path.join(images_dir,str(date.year), wl, s) for s in filepaths if date_string in s), None)
+        out_dict[wl] = next(
+            (
+                os.path.join(year_dir, wl, name)
+                for name in filepaths
+                if date_string in name
+            ),
+            None,
+        )
 
     return out_dict
 
@@ -80,7 +106,7 @@ def main():
             with fits.open(filepath) as hdul:  # open a FITS file
                 current_filepath_metadata = hdul[1].header
                 current_filepath_data = hdul[1].data
-            if current_filepath_metadata['QUALITY'] == 0 and np.sum(np.isnan(current_filepath_data)) == 0 and np.max(current_filepath_data) > 1:
+            if is_good_quality(current_filepath_metadata, current_filepath_data):
                 continue
             else:
                 alternates = get_files_for_wavelength_and_day(filepath.split('_')[-1][:4], date.year, date.month, date.day)
@@ -93,8 +119,9 @@ def main():
                         potential_replacement_metadata = hdul[1].header
                         potential_replacement_data = hdul[1].data
                         print(f"Quality : {potential_replacement_metadata['QUALITY']}")
-                    # if replacement is of good quality:
-                    if potential_replacement_metadata['QUALITY'] == 0 and np.sum(np.isnan(potential_replacement_data)) == 0 and np.max(potential_replacement_data) > 1:
+                    if is_good_quality(
+                        potential_replacement_metadata, potential_replacement_data
+                    ):
                         print(f"Deleting : {filepath}")
                         os.system(f"rm {filepath}")
                         print(f"Moving file located at: {potential_replacement_filepath} to {os.path.dirname(filepath)}")
