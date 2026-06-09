@@ -105,6 +105,7 @@ def test_wl_folder_from_basename_invalid(basename):
         ("AIA20100514_1952_0171.fits", "20100514", "171", False),
         ("AIA20100514_1952_0171.fits", "20100515", "0171", False),
         ("AIA20100514_1952_0171.fits", "20100514", "0094", False),
+        ("legacy_20100514_backup.fits", "20100514", "0171", True),
     ],
 )
 def test_file_matches_day_wl_parsed(name, date_string, wl_folder, expected):
