@@ -9,11 +9,11 @@ from astropy.io import fits
 import numpy as np
 from urllib.parse import urljoin
 from aia_paths import date_from_filename, file_matches_day_wl
+from config import load_config
 from get_1p5_data_multi import (
     DATA_LINKS,
     FOLDER_LINKS,
     SYNOPTIC_BASE_URL,
-    TARGET_TIME,
     TIME_WINDOW,
     download_files,
     get_links_from_url,
@@ -32,8 +32,8 @@ def is_good_quality(metadata, data):
     )
 
 
-def get_files_for_wavelength_and_day(wl, year, month, day):
-    """Sorted JSOC URLs for one day/wavelength, nearest to TARGET_TIME first."""
+def get_files_for_wavelength_and_day(wl, year, month, day, target_time):
+    """Sorted JSOC URLs for one day/wavelength, nearest to target_time first."""
     year_month_day_url = urljoin(
         urljoin(urljoin(SYNOPTIC_BASE_URL, f"{year}/"), f"{month:02d}/"),
         f"{day:02d}/",
@@ -52,7 +52,7 @@ def get_files_for_wavelength_and_day(wl, year, month, day):
 
     return sorted(
         day_wl_list,
-        key=lambda filepath: get_time_distance(filepath.split('_')[-2], TARGET_TIME),
+        key=lambda filepath: get_time_distance(filepath.split('_')[-2], target_time),
     )
 
 def build_wl_filepath_mapping_for_date(images_dir, date, wl_list):
@@ -184,6 +184,7 @@ def parse_args():
 def main():
     args = parse_args()
     images_directory = args.images_dir
+    target_time = load_config().target_time
     wavelengths, start_date, end_date = scan_archive(images_directory)
 
     print(f"Images dir: {images_directory}")
@@ -211,7 +212,7 @@ def main():
                 continue
 
             alternates = get_files_for_wavelength_and_day(
-                wl, date.year, date.month, date.day
+                wl, date.year, date.month, date.day, target_time
             )
             current_basename = os.path.basename(filepath)
             alternates = [
