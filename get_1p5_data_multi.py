@@ -12,6 +12,14 @@ from bs4 import BeautifulSoup
 
 from aia_paths import date_from_filename, file_matches_day_wl, local_path_for_aia_basename
 from config import add_config_argument, apply_overrides, load_config
+from pipeline_report import (
+    PipelineReport,
+    default_report_path,
+    log_downloaded,
+    log_header,
+    log_skipped_missing,
+    log_summary,
+)
 
 FOLDER_LINKS = 0
 DATA_LINKS = 1
@@ -198,36 +206,10 @@ def find_closest_files_for_day(
     return closest_file_dict
 
 
-class DownloadReport:
-    """Simple download log written to a file and stdout."""
-
-    def __init__(self, path: str | None):
-        self.path = path
-        self._handle = None
-        if path:
-            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-            self._handle = open(path, "w", encoding="utf-8")
-
-    def log(self, message: str) -> None:
-        print(message)
-        if self._handle is not None:
-            self._handle.write(message + "\n")
-
-    def close(self) -> None:
-        if self._handle is not None:
-            self._handle.close()
-            self._handle = None
-
-
 def parse_day_date(day_url: str) -> date:
     """Extract calendar date from a JSOC synoptic day URL (.../YYYY/MM/DD/)."""
     year, month, day = (int(part) for part in day_url.rstrip("/").split("/")[-3:])
     return date(year, month, day)
-
-
-def default_report_path(reports_dir: str) -> str:
-    """Default download log path for today's date."""
-    return os.path.join(reports_dir, f"download_{date.today().isoformat()}.log")
 
 
 def resolve_download_settings(args):
@@ -249,7 +231,7 @@ def resolve_download_settings(args):
         cfg.target_time,
         cfg.wavelengths,
         date.fromisoformat(cfg.start_date),
-        args.report or default_report_path(cfg.reports_dir),
+        args.report or default_report_path(cfg.reports_dir, "download"),
     )
 
 
@@ -296,16 +278,18 @@ def main():
     download_dir, target_time, desired_wavelengths, start_date, report_path = (
         resolve_download_settings(args)
     )
-    report = DownloadReport(report_path)
+    report = PipelineReport(report_path)
+    counts = {"downloaded": 0, "skipped": 0}
     try:
         if args.dry_run:
             report.log("DRY RUN — no files will be downloaded")
 
-        report.log(f"Staging dir: {download_dir}")
+        header = {"Staging dir": download_dir}
         if start_date is not None:
-            report.log(f"Start date:  {start_date.isoformat()}")
+            header["Start date"] = start_date.isoformat()
         if report_path:
-            report.log(f"Report:      {report_path}")
+            header["Report"] = report_path
+        log_header(report, header)
 
         year_links = get_links_from_url(SYNOPTIC_BASE_URL, FOLDER_LINKS)
 
@@ -329,23 +313,25 @@ def main():
                     missing = [
                         wl for wl, url in closest_file_dict.items() if url is None
                     ]
+                    day_label = day_date.isoformat()
                     if missing:
-                        report.log(
-                            f"SKIPPED {day_date.isoformat()} "
-                            f"missing: {', '.join(missing)}"
-                        )
+                        log_skipped_missing(report, day_label, missing)
+                        counts["skipped"] += 1
                         continue
 
-                    report.log(f"DOWNLOADED {day_date.isoformat()}")
+                    log_downloaded(report, day_label)
+                    counts["downloaded"] += 1
                     if args.dry_run:
                         for url in closest_file_dict.values():
                             dest_path = local_path_for_jsoc_url(url, download_dir)
                             if wavelength_already_downloaded(url, download_dir):
-                                report.log(f"  skip existing: {dest_path}")
+                                report.detail(f"skip existing: {dest_path}")
                             else:
-                                report.log(f"  would download: {dest_path}")
+                                report.detail(f"would download: {dest_path}")
                     else:
                         download_files(closest_file_dict.values(), download_dir)
+
+        log_summary(report, **counts)
     finally:
         report.close()
 

@@ -13,6 +13,17 @@ import pandas as pd
 
 from aia_paths import date_from_filename, file_matches_day_wl
 from config import add_config_argument, apply_overrides, load_config
+from pipeline_report import (
+    PipelineReport,
+    default_report_path,
+    log_bad_quality,
+    log_header,
+    log_replaced,
+    log_skipped_missing,
+    log_skipped_no_good_file,
+    log_summary,
+    log_verified,
+)
 from get_1p5_data_multi import (
     DATA_LINKS,
     FOLDER_LINKS,
@@ -200,31 +211,6 @@ def cleanup_tmp_paths(paths, tmp_dir):
             os.remove(abs_path)
 
 
-class VerifyReport:
-    """Simple verify log written to a file and stdout."""
-
-    def __init__(self, path: str | None):
-        self.path = path
-        self._handle = None
-        if path:
-            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-            self._handle = open(path, "w", encoding="utf-8")
-
-    def log(self, message: str) -> None:
-        print(message)
-        if self._handle is not None:
-            self._handle.write(message + "\n")
-
-    def close(self) -> None:
-        if self._handle is not None:
-            self._handle.close()
-            self._handle = None
-
-
-def default_report_path(reports_dir: str) -> str:
-    return os.path.join(reports_dir, f"verify_{date.today().isoformat()}.log")
-
-
 def resolve_verify_settings(args):
     """Load config.yaml and apply optional CLI overrides."""
     cfg = apply_overrides(
@@ -242,7 +228,7 @@ def resolve_verify_settings(args):
         cfg.wavelengths,
         cfg.target_time,
         date.fromisoformat(cfg.start_date),
-        args.report or default_report_path(cfg.reports_dir),
+        args.report or default_report_path(cfg.reports_dir, "verify"),
     )
 
 
@@ -263,7 +249,7 @@ def process_day(day, staging_dir, verified_dir, tmp_dir, wavelengths, target_tim
 
     missing = [wl for wl, path in staging_map.items() if path is None]
     if missing:
-        report.log(f"{day_label} not verified: missing {', '.join(missing)}")
+        log_skipped_missing(report, day_label, missing)
         return "incomplete"
 
     sources = {}
@@ -274,26 +260,24 @@ def process_day(day, staging_dir, verified_dir, tmp_dir, wavelengths, target_tim
             sources[wl] = staging_path
             continue
 
-        report.log(f"{day_label} {wl} bad quality")
+        log_bad_quality(report, day_label, wl)
         alternate_path = find_good_alternate(
             wl, staging_path, day, target_time, tmp_dir
         )
         if alternate_path is not None:
-            report.log(f"{day_label} {wl} replaced from JSOC")
+            log_replaced(report, day_label, wl)
             sources[wl] = alternate_path
         else:
             failed_wl.append(wl)
 
     if failed_wl:
-        report.log(
-            f"{day_label} not verified: {', '.join(failed_wl)} no good file"
-        )
+        log_skipped_no_good_file(report, day_label, failed_wl)
         cleanup_tmp_paths(sources.values(), tmp_dir)
         return "failed"
 
     copy_day_to_verified(sources, verified_dir, day)
     cleanup_tmp_paths(sources.values(), tmp_dir)
-    report.log(f"{day_label} copied to verified")
+    log_verified(report, day_label)
     return "copied"
 
 
@@ -354,26 +338,29 @@ def main():
     start_date = max(scan_start, pd.Timestamp(config_start_date))
     end_date = scan_end
 
-    report = VerifyReport(report_path)
+    report = PipelineReport(report_path)
     counts = {
-        "copied": 0,
-        "skipped_verified": 0,
+        "verified": 0,
+        "already_verified": 0,
         "skipped_empty": 0,
-        "incomplete": 0,
-        "failed": 0,
+        "skipped_missing": 0,
+        "skipped_no_good_file": 0,
     }
 
     try:
-        report.log(f"Staging dir:  {staging_dir}")
-        report.log(f"Verified dir: {verified_dir}")
-        report.log(f"Tmp dir:      {tmp_dir}")
-        report.log(f"Wavelengths:  {', '.join(wavelengths)}")
-        report.log(
-            f"Date range:   {start_date.strftime('%Y-%m-%d')} to "
-            f"{end_date.strftime('%Y-%m-%d')}"
-        )
+        header = {
+            "Staging dir": staging_dir,
+            "Verified dir": verified_dir,
+            "Tmp dir": tmp_dir,
+            "Wavelengths": ", ".join(wavelengths),
+            "Date range": (
+                f"{start_date.strftime('%Y-%m-%d')} to "
+                f"{end_date.strftime('%Y-%m-%d')}"
+            ),
+        }
         if report_path:
-            report.log(f"Report:       {report_path}")
+            header["Report"] = report_path
+        log_header(report, header)
 
         for day in pd.date_range(start_date, end_date):
             status = process_day(
@@ -385,15 +372,18 @@ def main():
                 target_time,
                 report,
             )
-            counts[status] = counts.get(status, 0) + 1
+            if status == "copied":
+                counts["verified"] += 1
+            elif status == "skipped_verified":
+                counts["already_verified"] += 1
+            elif status == "skipped_empty":
+                counts["skipped_empty"] += 1
+            elif status == "incomplete":
+                counts["skipped_missing"] += 1
+            elif status == "failed":
+                counts["skipped_no_good_file"] += 1
 
-        report.log(
-            "Summary: "
-            f"{counts['copied']} copied, "
-            f"{counts['skipped_verified']} already verified, "
-            f"{counts['incomplete']} incomplete, "
-            f"{counts['failed']} failed"
-        )
+        log_summary(report, **counts)
     finally:
         report.close()
 

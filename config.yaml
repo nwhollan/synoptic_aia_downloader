@@ -1,9 +1,9 @@
 # AIA L1.5 synoptic pipeline — edit paths and start_date for your environment.
 
-staging_dir: /data/aia/staging
-verified_dir: /data/aia/verified
-reports_dir: /data/aia/reports
-tmp_dir: /data/aia/tmp
+staging_dir: ./data/aia/staging
+verified_dir: ./data/aia/verified
+reports_dir: ./data/aia/reports
+tmp_dir: ./data/aia/tmp
 
 wavelengths:
   - "0094"
