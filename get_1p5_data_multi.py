@@ -8,6 +8,8 @@ from bs4 import BeautifulSoup
 from urllib.parse import urljoin
 from concurrent.futures import ThreadPoolExecutor
 
+from aia_paths import date_from_filename, file_matches_day_wl, local_path_for_aia_basename
+
 FOLDER_LINKS = 0
 DATA_LINKS = 1
 REQUEST_TIMEOUT = 120  # seconds for JSOC HTTP requests
@@ -66,29 +68,36 @@ def local_path_for_jsoc_url(url, download_dir):
     """
     Map a JSOC synoptic FITS URL to a local path under download_dir.
 
-    Layout: {download_dir}/{year}/{wl_folder}/{basename}
-    (year from URL path segment [-5]; wl_folder from basename[-8:-5].)
+    Layout: {download_dir}/{year}/{wwww}/AIA{YYYYMMDD}_{HHMM}_{wwww}.fits
+    Year from URL path segment [-5]; wavelength folder matches the 4-digit code
+    in the filename (e.g. 0171).
     """
     basename = url.split("/")[-1]
     year = url.split("/")[-5]
-    wl_folder = basename[-8:-5]
-    return os.path.join(download_dir, year, wl_folder, basename)
+    return local_path_for_aia_basename(basename, year, download_dir)
 
 
 def wavelength_already_downloaded(url, download_dir):
     """
     Return True if this wavelength folder already contains a file for this day.
 
-    Matches on the YYYYMMDD substring in filenames (e.g. sdoaia20220415_...).
+    Expects AIA filenames such as AIA20100515_1952_0171.fits under a matching
+    4-digit wavelength folder.
     """
     basename = url.split("/")[-1]
-    date_str = basename[6:14]
+    date_str = date_from_filename(basename)
+    if date_str is None:
+        return False
     year = url.split("/")[-5]
-    wl_folder = basename[-8:-5]
-    wl_dir = os.path.join(download_dir, year, wl_folder)
+    dest_path = local_path_for_jsoc_url(url, download_dir)
+    wl_dir = os.path.dirname(dest_path)
     if not os.path.isdir(wl_dir):
         return False
-    return any(date_str in filename for filename in os.listdir(wl_dir))
+    wl_folder = os.path.basename(wl_dir)
+    return any(
+        file_matches_day_wl(filename, date_str, wl_folder)
+        for filename in os.listdir(wl_dir)
+    )
 
 
 def download_files(urls, download_dir, skip_existing=True):
@@ -117,7 +126,7 @@ def download_files(urls, download_dir, skip_existing=True):
         ]
         skipped = len(url_list) - len(urls_to_download)
         if skipped:
-            date_str = url_list[0].split("/")[-1][6:14]
+            date_str = date_from_filename(url_list[0].split("/")[-1])
             print(f"Skipping {skipped} existing wavelength(s) for {date_str}")
         if not urls_to_download:
             return
@@ -190,16 +199,17 @@ def find_closest_files_for_day(
 
 
 def parse_wavelengths(wavelengths_str):
-    """Parse comma-separated JSOC wavelength codes (e.g. '0094,0171') into a tuple."""
+    """Parse comma-separated 4-digit wavelength codes (e.g. '0094,0171') into a tuple."""
     wavelengths = []
     for code in wavelengths_str.split(","):
         code = code.strip()
         if not code:
             continue
-        if code.isdigit():
-            wavelengths.append(code.zfill(4))
-        else:
-            wavelengths.append(code)
+        if not code.isdigit():
+            raise ValueError(f"Wavelength must be numeric: {code!r}")
+        wavelengths.append(code.zfill(4))
+    if not wavelengths:
+        raise ValueError("At least one wavelength is required")
     return tuple(wavelengths)
 
 
@@ -221,7 +231,7 @@ def parse_args():
         "--wavelengths",
         default=",".join(DESIRED_WAVELENGTHS),
         help=(
-            "Comma-separated JSOC wavelength codes "
+            "Comma-separated 4-digit wavelength codes "
             f"(default: {','.join(DESIRED_WAVELENGTHS)})"
         ),
     )

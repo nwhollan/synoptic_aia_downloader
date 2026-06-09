@@ -8,6 +8,7 @@ import shutil
 from astropy.io import fits
 import numpy as np
 from urllib.parse import urljoin
+from aia_paths import date_from_filename, file_matches_day_wl
 from get_1p5_data_multi import (
     DATA_LINKS,
     FOLDER_LINKS,
@@ -58,14 +59,14 @@ def build_wl_filepath_mapping_for_date(images_dir, date, wl_list):
     """
     Map wavelength folder name to filepath for one day, or None if missing.
 
-    Expects on-disk layout {images_dir}/{YYYY}/{wl}/ with 3-digit wl folders
-    (e.g. 094, 171) and filenames AIA{YYYYMMDD}_{HHMM}_{wwww}.fits
+    Expects on-disk layout {images_dir}/{YYYY}/{wwww}/ with 4-digit wl folders
+    (e.g. 0094, 0171) and filenames AIA{YYYYMMDD}_{HHMM}_{wwww}.fits
     (e.g. AIA20100514_1952_0171.fits).
 
     Args:
         images_dir: Root directory of downloaded FITS.
         date: pandas Timestamp for the day to match.
-        wl_list: Wavelength folder names to include (e.g. ['094', '171']).
+        wl_list: Wavelength folder names to include (e.g. ['0094', '0171']).
 
     Returns:
         dict mapping wl -> filepath or None.
@@ -83,55 +84,12 @@ def build_wl_filepath_mapping_for_date(images_dir, date, wl_list):
             (
                 os.path.join(year_dir, wl, name)
                 for name in filepaths
-                if _file_matches_day_wl(name, date_string, wl)
+                if file_matches_day_wl(name, date_string, wl)
             ),
             None,
         )
 
     return out_dict
-
-
-def parse_aia_filename(name):
-    """
-    Parse AIA{YYYYMMDD}_{HHMM}_{wwww}.fits.
-
-    Example: AIA20100514_1952_0171.fits
-    Returns (date_str, time_str, wl_code) or None.
-    """
-    if not name.endswith(".fits"):
-        return None
-    stem = name[: -len(".fits")]
-    if not stem.startswith("AIA") or len(stem) < 11:
-        return None
-    parts = stem.split("_")
-    if len(parts) != 3 or parts[0][:3] != "AIA":
-        return None
-    date_str = parts[0][3:]
-    time_str, wl_code = parts[1], parts[2]
-    if len(date_str) != 8 or not date_str.isdigit():
-        return None
-    if len(time_str) != 4 or not time_str.isdigit():
-        return None
-    if len(wl_code) != 4 or not wl_code.isdigit():
-        return None
-    return date_str, time_str, wl_code
-
-
-def date_from_filename(name):
-    """Extract YYYYMMDD from a FITS basename, or None."""
-    parsed = parse_aia_filename(name)
-    if parsed is not None:
-        return parsed[0]
-    return None
-
-
-def _file_matches_day_wl(name, date_string, wl_folder):
-    """True if basename is the expected AIA file for date_string and wl folder."""
-    parsed = parse_aia_filename(name)
-    if parsed is None:
-        return date_string in name
-    date_str, _time_str, wl_code = parsed
-    return date_str == date_string and wl_code == wl_folder.zfill(4)
 
 
 def _sorted_fits_names(wl_path):
@@ -252,9 +210,8 @@ def main():
             if is_good_quality(current_filepath_metadata, current_filepath_data):
                 continue
 
-            jsoc_wl = wl.zfill(4)
             alternates = get_files_for_wavelength_and_day(
-                jsoc_wl, date.year, date.month, date.day
+                wl, date.year, date.month, date.day
             )
             current_basename = os.path.basename(filepath)
             alternates = [
