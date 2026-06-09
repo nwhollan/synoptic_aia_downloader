@@ -25,11 +25,6 @@ FOLDER_LINKS = 0
 DATA_LINKS = 1
 REQUEST_TIMEOUT = 120  # seconds for JSOC HTTP requests
 
-SYNOPTIC_BASE_URL = "https://jsoc1.stanford.edu/data/aia/synoptic/"
-TIME_WINDOW = (
-    "H1200/", "H1300/", "H1400/", "H1500/", "H1600/", "H1700/",
-    "H1800/", "H1900/", "H2000/", "H2100/", "H2200/", "H2300/",
-)
 
 def get_links_from_url(url, link_type):
     """
@@ -172,7 +167,7 @@ def find_closest_files_for_day(
     day_url,
     desired_wavelengths,
     target_time,
-    time_window=TIME_WINDOW,
+    time_window,
 ):
     """
     For one JSOC YYYY/MM/DD/ URL, pick the FITS per wavelength closest to target_time.
@@ -217,7 +212,8 @@ def resolve_download_settings(args):
     Load config.yaml and apply optional CLI overrides.
 
     Returns:
-        (download_dir, target_time, desired_wavelengths, start_date, report_path)
+        (download_dir, target_time, desired_wavelengths, start_date, report_path,
+         synoptic_base_url, time_window)
     """
     cfg = apply_overrides(
         load_config(args.config),
@@ -232,6 +228,8 @@ def resolve_download_settings(args):
         cfg.wavelengths,
         date.fromisoformat(cfg.start_date),
         args.report or default_report_path(cfg.reports_dir, "download"),
+        cfg.synoptic_base_url,
+        cfg.time_window,
     )
 
 
@@ -275,9 +273,15 @@ def parse_args():
 
 def main():
     args = parse_args()
-    download_dir, target_time, desired_wavelengths, start_date, report_path = (
-        resolve_download_settings(args)
-    )
+    (
+        download_dir,
+        target_time,
+        desired_wavelengths,
+        start_date,
+        report_path,
+        synoptic_base_url,
+        time_window,
+    ) = resolve_download_settings(args)
     report = PipelineReport(report_path)
     counts = {"downloaded": 0, "skipped": 0}
     try:
@@ -291,10 +295,10 @@ def main():
             header["Report"] = report_path
         log_header(report, header)
 
-        year_links = get_links_from_url(SYNOPTIC_BASE_URL, FOLDER_LINKS)
+        year_links = get_links_from_url(synoptic_base_url, FOLDER_LINKS)
 
         for year_link in year_links:
-            year_url = urljoin(SYNOPTIC_BASE_URL, year_link["href"])
+            year_url = urljoin(synoptic_base_url, year_link["href"])
             month_links = get_links_from_url(year_url, FOLDER_LINKS)
 
             for month_link in month_links:
@@ -307,7 +311,7 @@ def main():
                     if start_date is not None and day_date < start_date:
                         continue
                     closest_file_dict = find_closest_files_for_day(
-                        day_url, desired_wavelengths, target_time
+                        day_url, desired_wavelengths, target_time, time_window
                     )
 
                     missing = [

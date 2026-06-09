@@ -27,8 +27,6 @@ from pipeline_report import (
 from get_1p5_data_multi import (
     DATA_LINKS,
     FOLDER_LINKS,
-    SYNOPTIC_BASE_URL,
-    TIME_WINDOW,
     download_files,
     get_links_from_url,
     get_time_distance,
@@ -49,10 +47,12 @@ def is_good_quality_file(filepath):
     )
 
 
-def get_files_for_wavelength_and_day(wl, year, month, day, target_time):
+def get_files_for_wavelength_and_day(
+    wl, year, month, day, target_time, synoptic_base_url, time_window
+):
     """Sorted JSOC URLs for one day/wavelength, nearest to target_time first."""
     year_month_day_url = urljoin(
-        urljoin(urljoin(SYNOPTIC_BASE_URL, f"{year}/"), f"{month:02d}/"),
+        urljoin(urljoin(synoptic_base_url, f"{year}/"), f"{month:02d}/"),
         f"{day:02d}/",
     )
     available_time_folders = [
@@ -60,7 +60,7 @@ def get_files_for_wavelength_and_day(wl, year, month, day, target_time):
     ]
 
     day_wl_list = []
-    for hour_folder in TIME_WINDOW:
+    for hour_folder in time_window:
         if hour_folder in available_time_folders:
             year_month_day_hour_link = urljoin(year_month_day_url, hour_folder)
             year_month_day_hour_files = get_links_from_url(
@@ -168,14 +168,22 @@ def day_already_verified(verified_dir, day, wavelengths):
     return all(path is not None for path in mapping.values())
 
 
-def find_good_alternate(wl, staging_path, day, target_time, tmp_dir):
+def find_good_alternate(
+    wl, staging_path, day, target_time, tmp_dir, synoptic_base_url, time_window
+):
     """
     Download JSOC alternates to tmp_dir and return the first good-quality path.
 
     Returns None if no suitable alternate is found. Removes rejected tmp files.
     """
     alternates = get_files_for_wavelength_and_day(
-        wl, day.year, day.month, day.day, target_time
+        wl,
+        day.year,
+        day.month,
+        day.day,
+        target_time,
+        synoptic_base_url,
+        time_window,
     )
     staging_basename = os.path.basename(staging_path)
     alternates = [
@@ -229,10 +237,22 @@ def resolve_verify_settings(args):
         cfg.target_time,
         date.fromisoformat(cfg.start_date),
         args.report or default_report_path(cfg.reports_dir, "verify"),
+        cfg.synoptic_base_url,
+        cfg.time_window,
     )
 
 
-def process_day(day, staging_dir, verified_dir, tmp_dir, wavelengths, target_time, report):
+def process_day(
+    day,
+    staging_dir,
+    verified_dir,
+    tmp_dir,
+    wavelengths,
+    target_time,
+    synoptic_base_url,
+    time_window,
+    report,
+):
     """
     Verify one day from staging and copy to verified when all bands pass.
 
@@ -262,7 +282,13 @@ def process_day(day, staging_dir, verified_dir, tmp_dir, wavelengths, target_tim
 
         log_bad_quality(report, day_label, wl)
         alternate_path = find_good_alternate(
-            wl, staging_path, day, target_time, tmp_dir
+            wl,
+            staging_path,
+            day,
+            target_time,
+            tmp_dir,
+            synoptic_base_url,
+            time_window,
         )
         if alternate_path is not None:
             log_replaced(report, day_label, wl)
@@ -329,6 +355,8 @@ def main():
         target_time,
         config_start_date,
         report_path,
+        synoptic_base_url,
+        time_window,
     ) = resolve_verify_settings(args)
 
     os.makedirs(verified_dir, exist_ok=True)
@@ -370,6 +398,8 @@ def main():
                 tmp_dir,
                 wavelengths,
                 target_time,
+                synoptic_base_url,
+                time_window,
                 report,
             )
             if status == "copied":

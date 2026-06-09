@@ -17,6 +17,8 @@ REQUIRED_KEYS = (
     "wavelengths",
     "target_time",
     "start_date",
+    "synoptic_base_url",
+    "time_window",
 )
 
 
@@ -29,6 +31,8 @@ class PipelineConfig:
     wavelengths: tuple[str, ...]
     target_time: str
     start_date: str
+    synoptic_base_url: str
+    time_window: tuple[str, ...]
 
     @property
     def wavelengths_csv(self) -> str:
@@ -37,6 +41,25 @@ class PipelineConfig:
 
 def _default_config_path() -> Path:
     return Path(__file__).resolve().parent / DEFAULT_CONFIG_NAME
+
+
+def _normalize_url(url: Any) -> str:
+    text = str(url).strip()
+    if not text.endswith("/"):
+        text += "/"
+    return text
+
+
+def _normalize_time_window(raw: Any) -> tuple[str, ...]:
+    if not isinstance(raw, list) or not raw:
+        raise ValueError("time_window must be a non-empty list of JSOC hour folders")
+    out = []
+    for folder in raw:
+        text = str(folder).strip()
+        if not text.endswith("/"):
+            text += "/"
+        out.append(text)
+    return tuple(out)
 
 
 def _normalize_wavelengths(raw: Any) -> tuple[str, ...]:
@@ -83,6 +106,8 @@ def load_config(path: str | Path | None = None) -> PipelineConfig:
         wavelengths=_normalize_wavelengths(data["wavelengths"]),
         target_time=str(data["target_time"]).strip(),
         start_date=str(data["start_date"]).strip(),
+        synoptic_base_url=_normalize_url(data["synoptic_base_url"]),
+        time_window=_normalize_time_window(data["time_window"]),
     )
 
 
@@ -109,8 +134,16 @@ def apply_overrides(config: PipelineConfig, **overrides: Any) -> PipelineConfig:
                 value = _normalize_wavelengths(list(value))
         elif key.endswith("_dir"):
             value = str(Path(value).expanduser().resolve())
+        elif key == "synoptic_base_url":
+            value = _normalize_url(value)
+        elif key == "time_window":
+            value = _normalize_time_window(list(value))
         else:
-            value = str(value).strip() if key in ("target_time", "start_date") else value
+            value = (
+                str(value).strip()
+                if key in ("target_time", "start_date")
+                else value
+            )
         updates[key] = value
 
     if not updates:
