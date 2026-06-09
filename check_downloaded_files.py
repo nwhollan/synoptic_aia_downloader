@@ -41,10 +41,10 @@ def is_good_quality_file(filepath):
         data = hdul[1].data
 
         return (
-        metadata["QUALITY"] == 0
-        and np.sum(np.isnan(data)) == 0
-        and np.max(data) > 1
-    )
+            metadata["QUALITY"] == 0
+            and np.sum(np.isnan(data)) == 0
+            and np.max(data) > 1
+            )
 
 
 def get_files_for_wavelength_and_day(
