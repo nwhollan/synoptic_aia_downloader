@@ -52,7 +52,12 @@ def wl_folder_from_basename(basename: str) -> str:
 
 
 def file_matches_day_wl(name: str, date_string: str, wl_folder: str) -> bool:
-    """True if basename is the expected AIA file for date_string and wl folder."""
+    """
+    True if basename is the expected AIA file for date_string and wl folder.
+    
+    or if the basename is is unparsed but contains the date string and wl folder.
+    (need to support legacy filenames)
+    """
     parsed = parse_aia_filename(name)
     if parsed is None:
         return date_string in name
