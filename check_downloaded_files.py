@@ -2,6 +2,7 @@
 # Replace bad files from JSOC alternates, or delete the full day set if none pass.
 # Known issue: some days may lack temporal alignment across bands (e.g. 2023-07-19).
 
+import argparse
 import os
 import shutil
 from astropy.io import fits
@@ -53,12 +54,13 @@ def get_files_for_wavelength_and_day(wl, year, month, day):
         key=lambda filepath: get_time_distance(filepath.split('_')[-2], TARGET_TIME),
     )
 
-def build_curr_date_all_wl_files(images_dir, date, wl_list):
+def build_wl_filepath_mapping_for_date(images_dir, date, wl_list):
     """
     Map wavelength folder name to filepath for one day, or None if missing.
 
     Expects on-disk layout {images_dir}/{YYYY}/{wl}/ with 3-digit wl folders
-    (e.g. 094, 171) and filenames containing the date as YYYYMMDD.
+    (e.g. 094, 171) and filenames AIA{YYYYMMDD}_{HHMM}_{wwww}.fits
+    (e.g. AIA20100514_1952_0171.fits).
 
     Args:
         images_dir: Root directory of downloaded FITS.
@@ -81,7 +83,7 @@ def build_curr_date_all_wl_files(images_dir, date, wl_list):
             (
                 os.path.join(year_dir, wl, name)
                 for name in filepaths
-                if date_string in name
+                if _file_matches_day_wl(name, date_string, wl)
             ),
             None,
         )
@@ -89,69 +91,216 @@ def build_curr_date_all_wl_files(images_dir, date, wl_list):
     return out_dict
 
 
-def main():
-    images_directory = '/media/faraday/DATA/solar/SDO/AIA/LVL1.5/all'
-    wavelengths = ['094', '171', '193', '304']
+def parse_aia_filename(name):
+    """
+    Parse AIA{YYYYMMDD}_{HHMM}_{wwww}.fits.
 
-    for date in pd.date_range(pd.to_datetime("2010-05-13"), pd.to_datetime("2025-09-05")):
-        curr_date_all_wl_files = build_curr_date_all_wl_files(images_directory, date, wavelengths)
-        # Move on if no files exist for the given day
-        if all(x is None for x in curr_date_all_wl_files.values()):
+    Example: AIA20100514_1952_0171.fits
+    Returns (date_str, time_str, wl_code) or None.
+    """
+    if not name.endswith(".fits"):
+        return None
+    stem = name[: -len(".fits")]
+    if not stem.startswith("AIA") or len(stem) < 11:
+        return None
+    parts = stem.split("_")
+    if len(parts) != 3 or parts[0][:3] != "AIA":
+        return None
+    date_str = parts[0][3:]
+    time_str, wl_code = parts[1], parts[2]
+    if len(date_str) != 8 or not date_str.isdigit():
+        return None
+    if len(time_str) != 4 or not time_str.isdigit():
+        return None
+    if len(wl_code) != 4 or not wl_code.isdigit():
+        return None
+    return date_str, time_str, wl_code
+
+
+def date_from_filename(name):
+    """Extract YYYYMMDD from a FITS basename, or None."""
+    parsed = parse_aia_filename(name)
+    if parsed is not None:
+        return parsed[0]
+    return None
+
+
+def _file_matches_day_wl(name, date_string, wl_folder):
+    """True if basename is the expected AIA file for date_string and wl folder."""
+    parsed = parse_aia_filename(name)
+    if parsed is None:
+        return date_string in name
+    date_str, _time_str, wl_code = parsed
+    return date_str == date_string and wl_code == wl_folder.zfill(4)
+
+
+def _sorted_fits_names(wl_path):
+    return sorted(n for n in os.listdir(wl_path) if n.endswith(".fits"))
+
+
+def _get_date_extrema_from_wl_folder(wl_path, use_last=False):
+    """Date from first or last sorted FITS in a wavelength folder."""
+    fits = _sorted_fits_names(wl_path)
+    if not fits:
+        return None
+    return date_from_filename(fits[-1] if use_last else fits[0])
+
+
+def scan_archive(images_dir):
+    """
+    Discover wavelength folders and earliest/latest dates present on disk.
+
+    Layout: {images_dir}/{YYYY}/{wl}/AIA{YYYYMMDD}_{HHMM}_{wwww}.fits
+
+    Wavelengths are collected from all year folders. Date range uses only the
+    earliest and latest year folders: first sorted file per wl for start,
+    last sorted file per wl for end.
+
+    Returns:
+        (wavelengths, start_date, end_date) where wavelengths is a sorted tuple
+        of folder names and dates are pandas Timestamps.
+    """
+    if not os.path.isdir(images_dir):
+        raise FileNotFoundError(f"Images directory not found: {images_dir}")
+
+    year_names = sorted(
+        name
+        for name in os.listdir(images_dir)
+        if name.isdigit() and os.path.isdir(os.path.join(images_dir, name))
+    )
+    if not year_names:
+        raise ValueError(f"No year folders found under {images_dir}")
+
+    wavelengths = set()
+    for year_name in year_names:
+        year_path = os.path.join(images_dir, year_name)
+        for wl in os.listdir(year_path):
+            if os.path.isdir(os.path.join(year_path, wl)):
+                wavelengths.add(wl)
+
+    start_dates = []
+    end_dates = []
+    earliest_year_path = os.path.join(images_dir, year_names[0])
+    latest_year_path = os.path.join(images_dir, year_names[-1])
+
+    for wl in os.listdir(earliest_year_path):
+        wl_path = os.path.join(earliest_year_path, wl)
+        if not os.path.isdir(wl_path):
             continue
-        if any(x is None for x in curr_date_all_wl_files.values()):
-            for path in curr_date_all_wl_files.values():
+        date_str = _get_date_extrema_from_wl_folder(wl_path, use_last=False)
+        if date_str is not None:
+            start_dates.append(date_str)
+
+    for wl in os.listdir(latest_year_path):
+        wl_path = os.path.join(latest_year_path, wl)
+        if not os.path.isdir(wl_path):
+            continue
+        date_str = _get_date_extrema_from_wl_folder(wl_path, use_last=True)
+        if date_str is not None:
+            end_dates.append(date_str)
+
+    if not wavelengths:
+        raise ValueError(f"No wavelength folders found under {images_dir}")
+    if not start_dates or not end_dates:
+        raise ValueError(f"No FITS dates found under {images_dir}")
+
+    return (
+        tuple(sorted(wavelengths)),
+        pd.to_datetime(min(start_dates)),
+        pd.to_datetime(max(end_dates)),
+    )
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(
+        description="Audit downloaded AIA L1.5 FITS and replace or remove bad files."
+    )
+    parser.add_argument(
+        "--images-dir",
+        required=True,
+        help="Root directory ({images-dir}/{YYYY}/{wl}/AIAYYYYMMDD_HHMM_wwww.fits)",
+    )
+    return parser.parse_args()
+
+
+def main():
+    args = parse_args()
+    images_directory = args.images_dir
+    wavelengths, start_date, end_date = scan_archive(images_directory)
+
+    print(f"Images dir: {images_directory}")
+    print(f"Wavelengths found: {', '.join(wavelengths)}")
+    print(f"Date range: {start_date.strftime('%Y-%m-%d')} to {end_date.strftime('%Y-%m-%d')}")
+
+    for date in pd.date_range(start_date, end_date):
+        curr_date_wl_filepath_mapping = build_wl_filepath_mapping_for_date(
+            images_directory, date, wavelengths
+        )
+        # Move on if no files exist for the given day
+        if all(x is None for x in curr_date_wl_filepath_mapping.values()):
+            continue
+        if any(x is None for x in curr_date_wl_filepath_mapping.values()):
+            for path in curr_date_wl_filepath_mapping.values():
                 if path is not None:
                     os.remove(path)
             continue
         
-        for filepath in curr_date_all_wl_files.values():
-            with fits.open(filepath) as hdul:  # open a FITS file
+        for wl, filepath in list(curr_date_wl_filepath_mapping.items()):
+            with fits.open(filepath) as hdul:
                 current_filepath_metadata = hdul[1].header
                 current_filepath_data = hdul[1].data
             if is_good_quality(current_filepath_metadata, current_filepath_data):
                 continue
-            else:
-                alternates = get_files_for_wavelength_and_day(filepath.split('_')[-1][:4], date.year, date.month, date.day)
-                # go through alternates, downloading and checking quality.
-                found_alternate_bool = 0
-                for url in alternates:
-                    download_files([url], './tmp', skip_existing=False)
-                    potential_replacement_filepath = local_path_for_jsoc_url(url, './tmp')
-                    with fits.open(potential_replacement_filepath) as hdul:  # open a FITS file
-                        potential_replacement_metadata = hdul[1].header
-                        potential_replacement_data = hdul[1].data
-                        print(f"Quality : {potential_replacement_metadata['QUALITY']}")
-                    if is_good_quality(
-                        potential_replacement_metadata, potential_replacement_data
-                    ):
-                        print(f"Deleting : {filepath}")
-                        os.remove(filepath)
-                        dest_dir = os.path.dirname(filepath)
-                        print(
-                            f"Moving file located at: {potential_replacement_filepath} "
-                            f"to {dest_dir}"
-                        )
-                        shutil.move(potential_replacement_filepath, dest_dir)
-                        curr_date_all_wl_files[filepath.split('/')[-2]] = os.path.join(
-                            dest_dir, os.path.basename(potential_replacement_filepath)
-                        )
-                        found_alternate_bool = 1
-                        break
-                    else:
-                        print(f"deleting {potential_replacement_filepath}")
-                        os.remove(potential_replacement_filepath)
-                # If no suitable alternate was found, delete all filepaths in curr_date_all_wl_files.values() and break
-                if found_alternate_bool == 0:
-                    print("No suitable alternate was found.")
-                    print("Delete all files in curr_date_all_wl_files.values()")
-                    for path in curr_date_all_wl_files.values():
-                        if path is not None:
-                            os.remove(path)
-                    print(f"Dictionary in its current state: {curr_date_all_wl_files}")
+
+            jsoc_wl = wl.zfill(4)
+            alternates = get_files_for_wavelength_and_day(
+                jsoc_wl, date.year, date.month, date.day
+            )
+            current_basename = os.path.basename(filepath)
+            alternates = [
+                url for url in alternates
+                if os.path.basename(url) != current_basename
+            ]
+
+            found_alternate = False
+            for url in alternates:
+                download_files([url], "./tmp", skip_existing=False)
+                potential_replacement_filepath = local_path_for_jsoc_url(url, "./tmp")
+                with fits.open(potential_replacement_filepath) as hdul:
+                    potential_replacement_metadata = hdul[1].header
+                    potential_replacement_data = hdul[1].data
+                    print(f"Quality : {potential_replacement_metadata['QUALITY']}")
+                if is_good_quality(
+                    potential_replacement_metadata, potential_replacement_data
+                ):
+                    print(f"Deleting : {filepath}")
+                    os.remove(filepath)
+                    dest_dir = os.path.dirname(filepath)
+                    print(
+                        f"Moving file located at: {potential_replacement_filepath} "
+                        f"to {dest_dir}"
+                    )
+                    shutil.move(potential_replacement_filepath, dest_dir)
+                    curr_date_wl_filepath_mapping[wl] = os.path.join(
+                        dest_dir, os.path.basename(potential_replacement_filepath)
+                    )
+                    found_alternate = True
                     break
-        print(curr_date_all_wl_files)
+
+                print(f"deleting {potential_replacement_filepath}")
+                os.remove(potential_replacement_filepath)
+
+            if not found_alternate:
+                print("No suitable alternate was found.")
+                print("Delete all files in curr_date_all_wl_files.values()")
+                for path in curr_date_wl_filepath_mapping.values():
+                    if path is not None:
+                        os.remove(path)
+                print(f"Dictionary in its current state: {curr_date_wl_filepath_mapping}")
+                break
+        print(curr_date_wl_filepath_mapping)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()
 
