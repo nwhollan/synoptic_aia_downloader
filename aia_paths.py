@@ -57,7 +57,7 @@ def file_matches_day_wl(name: str, date_string: str, wl_folder: str) -> bool:
     if parsed is None:
         return date_string in name
     date_str, _time_str, wl_code = parsed
-    return date_str == date_string and wl_code == wl_folder.zfill(4)
+    return date_str == date_string and wl_code == wl_folder
 
 
 def local_path_for_aia_basename(basename: str, year: str, root_dir: str) -> str:
