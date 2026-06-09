@@ -3,21 +3,21 @@
 
 import argparse
 import os
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date
+from urllib.parse import urljoin
+
 import requests
 from bs4 import BeautifulSoup
-from urllib.parse import urljoin
-from concurrent.futures import ThreadPoolExecutor
 
 from aia_paths import date_from_filename, file_matches_day_wl, local_path_for_aia_basename
+from config import add_config_argument, apply_overrides, load_config
 
 FOLDER_LINKS = 0
 DATA_LINKS = 1
 REQUEST_TIMEOUT = 120  # seconds for JSOC HTTP requests
 
 SYNOPTIC_BASE_URL = "https://jsoc1.stanford.edu/data/aia/synoptic/"
-DOWNLOAD_DIR = "/media/faraday/DATA/solar/SDO/AIA/LVL1.5/all"
-TARGET_TIME = "1952"  # 19:52 UT
-DESIRED_WAVELENGTHS = ("0094", "0171", "0193", "0304")
 TIME_WINDOW = (
     "H1200/", "H1300/", "H1400/", "H1500/", "H1600/", "H1700/",
     "H1800/", "H1900/", "H2000/", "H2100/", "H2200/", "H2300/",
@@ -198,42 +198,90 @@ def find_closest_files_for_day(
     return closest_file_dict
 
 
-def parse_wavelengths(wavelengths_str):
-    """Parse comma-separated 4-digit wavelength codes (e.g. '0094,0171') into a tuple."""
-    wavelengths = []
-    for code in wavelengths_str.split(","):
-        code = code.strip()
-        if not code:
-            continue
-        if not code.isdigit():
-            raise ValueError(f"Wavelength must be numeric: {code!r}")
-        wavelengths.append(code.zfill(4))
-    if not wavelengths:
-        raise ValueError("At least one wavelength is required")
-    return tuple(wavelengths)
+class DownloadReport:
+    """Simple download log written to a file and stdout."""
+
+    def __init__(self, path: str | None):
+        self.path = path
+        self._handle = None
+        if path:
+            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+            self._handle = open(path, "w", encoding="utf-8")
+
+    def log(self, message: str) -> None:
+        print(message)
+        if self._handle is not None:
+            self._handle.write(message + "\n")
+
+    def close(self) -> None:
+        if self._handle is not None:
+            self._handle.close()
+            self._handle = None
+
+
+def parse_day_date(day_url: str) -> date:
+    """Extract calendar date from a JSOC synoptic day URL (.../YYYY/MM/DD/)."""
+    year, month, day = (int(part) for part in day_url.rstrip("/").split("/")[-3:])
+    return date(year, month, day)
+
+
+def default_report_path(reports_dir: str) -> str:
+    """Default download log path for today's date."""
+    return os.path.join(reports_dir, f"download_{date.today().isoformat()}.log")
+
+
+def resolve_download_settings(args):
+    """
+    Load config.yaml and apply optional CLI overrides.
+
+    Returns:
+        (download_dir, target_time, desired_wavelengths, start_date, report_path)
+    """
+    cfg = apply_overrides(
+        load_config(args.config),
+        staging_dir=args.download_dir,
+        target_time=args.target_time,
+        start_date=args.start_date,
+        wavelengths=args.wavelengths,
+    )
+    return (
+        cfg.staging_dir,
+        cfg.target_time,
+        cfg.wavelengths,
+        date.fromisoformat(cfg.start_date),
+        args.report or default_report_path(cfg.reports_dir),
+    )
 
 
 def parse_args():
     parser = argparse.ArgumentParser(
         description="Download AIA L1.5 synoptic FITS (closest to target time per day)."
     )
+    add_config_argument(parser)
     parser.add_argument(
         "--download-dir",
-        default=DOWNLOAD_DIR,
-        help=f"Root download directory (default: {DOWNLOAD_DIR})",
+        default=None,
+        help="Override staging_dir from config.yaml",
+    )
+    parser.add_argument(
+        "--start-date",
+        default=None,
+        help="First day to consider, YYYY-MM-DD (overrides config)",
+    )
+    parser.add_argument(
+        "--report",
+        default=None,
+        help="Download log path (default: reports_dir/download_YYYY-MM-DD.log)",
     )
     parser.add_argument(
         "--target-time",
-        default=TARGET_TIME,
-        help=f"Target UT time HHMM for closest-file selection (default: {TARGET_TIME})",
+        default=None,
+        help="Override target_time from config.yaml (HHMM UT)",
     )
     parser.add_argument(
         "--wavelengths",
-        default=",".join(DESIRED_WAVELENGTHS),
-        help=(
-            "Comma-separated 4-digit wavelength codes "
-            f"(default: {','.join(DESIRED_WAVELENGTHS)})"
-        ),
+        default=None,
+        help="Override wavelengths from config.yaml (comma-separated 4-digit codes)",
     )
     parser.add_argument(
         "--dry-run",
@@ -245,46 +293,62 @@ def parse_args():
 
 def main():
     args = parse_args()
-    download_dir = args.download_dir
-    target_time = args.target_time
-    desired_wavelengths = parse_wavelengths(args.wavelengths)
+    download_dir, target_time, desired_wavelengths, start_date, report_path = (
+        resolve_download_settings(args)
+    )
+    report = DownloadReport(report_path)
+    try:
+        if args.dry_run:
+            report.log("DRY RUN — no files will be downloaded")
 
-    if args.dry_run:
-        print("DRY RUN — no files will be downloaded")
+        report.log(f"Staging dir: {download_dir}")
+        if start_date is not None:
+            report.log(f"Start date:  {start_date.isoformat()}")
+        if report_path:
+            report.log(f"Report:      {report_path}")
 
-    year_links = get_links_from_url(SYNOPTIC_BASE_URL, FOLDER_LINKS)
+        year_links = get_links_from_url(SYNOPTIC_BASE_URL, FOLDER_LINKS)
 
-    for year_link in year_links:
-        print(year_link['href'])
+        for year_link in year_links:
+            year_url = urljoin(SYNOPTIC_BASE_URL, year_link["href"])
+            month_links = get_links_from_url(year_url, FOLDER_LINKS)
 
-        year_url = urljoin(SYNOPTIC_BASE_URL, year_link['href'])
-        month_links = get_links_from_url(year_url, FOLDER_LINKS)
+            for month_link in month_links:
+                year_month_url = urljoin(year_url, month_link["href"])
+                day_links = get_links_from_url(year_month_url, FOLDER_LINKS)
 
-        for month_link in month_links:
-            print("   {}".format(month_link['href']))
+                for day_link in day_links:
+                    day_url = urljoin(year_month_url, day_link["href"])
+                    day_date = parse_day_date(day_url)
+                    if start_date is not None and day_date < start_date:
+                        continue
+                    closest_file_dict = find_closest_files_for_day(
+                        day_url, desired_wavelengths, target_time
+                    )
 
-            year_month_url = urljoin(year_url, month_link['href'])
-            day_links = get_links_from_url(year_month_url, FOLDER_LINKS)
+                    missing = [
+                        wl for wl, url in closest_file_dict.items() if url is None
+                    ]
+                    if missing:
+                        report.log(
+                            f"SKIPPED {day_date.isoformat()} "
+                            f"missing: {', '.join(missing)}"
+                        )
+                        continue
 
-            for day_link in day_links:
-                print("      {}".format(day_link['href']))
-                day_url = urljoin(year_month_url, day_link['href'])
-                closest_file_dict = find_closest_files_for_day(
-                    day_url, desired_wavelengths, target_time
-                )
-
-                if None not in closest_file_dict.values():
+                    report.log(f"DOWNLOADED {day_date.isoformat()}")
                     if args.dry_run:
                         for url in closest_file_dict.values():
                             dest_path = local_path_for_jsoc_url(url, download_dir)
                             if wavelength_already_downloaded(url, download_dir):
-                                print(f"[dry-run] skip existing: {dest_path}")
+                                report.log(f"  skip existing: {dest_path}")
                             else:
-                                print(f"[dry-run] would download: {url}")
-                                print(f"            -> {dest_path}")
+                                report.log(f"  would download: {dest_path}")
                     else:
-                        print(closest_file_dict)
                         download_files(closest_file_dict.values(), download_dir)
+    finally:
+        report.close()
+
 
 if __name__ == "__main__":
     main()
