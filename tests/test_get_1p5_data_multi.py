@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from get_1p5_data_multi import (
     download_files,
     get_time_distance,
+    is_numeric_folder,
     local_path_for_jsoc_url,
     parse_day_date,
     parse_args,
@@ -93,6 +94,20 @@ def test_get_time_distance(time_str1, time_str2, expected):
 )
 def test_parse_day_date(day_url, expected):
     assert parse_day_date(day_url) == expected
+
+
+@pytest.mark.parametrize(
+    ("href", "expected"),
+    [
+        ("2010/", True),
+        ("2024/", True),
+        ("H1900/", False),
+        ("../", False),
+        ("readme/", False),
+    ],
+)
+def test_is_numeric_folder(href, expected):
+    assert is_numeric_folder(href) is expected
 
 
 def test_wavelength_already_downloaded_false_when_wl_dir_missing(tmp_path):
