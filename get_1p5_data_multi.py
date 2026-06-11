@@ -201,6 +201,15 @@ def find_closest_files_for_day(
     return closest_file_dict
 
 
+def is_numeric_folder(href: str) -> bool:
+    """Return True if href names a folder whose basename is an integer (e.g. '2010/')."""
+    try:
+        int(href.rstrip("/"))
+    except ValueError:
+        return False
+    return True
+
+
 def parse_day_date(day_url: str) -> date:
     """Extract calendar date from a JSOC synoptic day URL (.../YYYY/MM/DD/)."""
     year, month, day = (int(part) for part in day_url.rstrip("/").split("/")[-3:])
@@ -295,7 +304,11 @@ def main():
             header["Report"] = report_path
         log_header(report, header)
 
-        year_links = get_links_from_url(synoptic_base_url, FOLDER_LINKS)
+        year_links = [
+            link
+            for link in get_links_from_url(synoptic_base_url, FOLDER_LINKS)
+            if is_numeric_folder(link["href"])
+        ]
 
         for year_link in year_links:
             year_url = urljoin(synoptic_base_url, year_link["href"])
