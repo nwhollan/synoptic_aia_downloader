@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run AIA L1.5 download (staging) and verify steps using shared config.yaml."""
+"""Run AIA L1.5 download, verify, and process steps using shared config.yaml."""
 
 from __future__ import annotations
 
@@ -12,12 +12,12 @@ from pathlib import Path
 from config import DEFAULT_CONFIG_NAME, load_config
 
 SCRIPT_DIR = Path(__file__).resolve().parent
-STEPS = ("all", "download", "verify")
+STEPS = ("all", "download", "verify", "process")
 
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="Run AIA L1.5 staging download and/or verify steps."
+        description="Run AIA L1.5 staging download, verify, and/or process steps."
     )
     parser.add_argument(
         "step",
@@ -44,13 +44,20 @@ def main() -> None:
     args = parse_args()
     cfg = load_config(args.config)
 
-    for directory in (cfg.reports_dir, cfg.staging_dir, cfg.verified_dir, cfg.tmp_dir):
+    for directory in (
+        cfg.reports_dir,
+        cfg.staging_dir,
+        cfg.verified_dir,
+        cfg.processed_dir,
+        cfg.tmp_dir,
+    ):
         os.makedirs(directory, exist_ok=True)
 
     config_display = args.config or str(SCRIPT_DIR / DEFAULT_CONFIG_NAME)
     print(f"Config:      {config_display}")
     print(f"Staging:     {cfg.staging_dir}")
     print(f"Verified:    {cfg.verified_dir}")
+    print(f"Processed:   {cfg.processed_dir}")
     print(f"Reports:     {cfg.reports_dir}")
     print(f"Wavelengths: {cfg.wavelengths_csv}")
     print(f"Start date:  {cfg.start_date}")
@@ -64,6 +71,11 @@ def main() -> None:
 
     if args.step in ("verify", "all"):
         run_script("check_downloaded_files.py", args.config)
+        if args.step == "all":
+            print()
+
+    if args.step in ("process", "all"):
+        run_script("process_verified_files.py", args.config)
 
 
 if __name__ == "__main__":

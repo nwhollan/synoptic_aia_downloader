@@ -26,6 +26,7 @@ from get_1p5_data_multi import (
 MINIMAL_CONFIG = {
     "staging_dir": "./data/staging",
     "verified_dir": "./data/verified",
+    "processed_dir": "./data/processed",
     "reports_dir": "./data/reports",
     "tmp_dir": "./data/tmp",
     "wavelengths": ["94", "171"],

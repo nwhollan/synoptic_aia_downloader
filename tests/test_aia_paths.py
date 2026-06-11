@@ -12,7 +12,10 @@ from aia_paths import (
     date_from_filename,
     file_matches_day_wl,
     local_path_for_aia_basename,
+    local_path_for_processed_hdf5,
     parse_aia_filename,
+    processed_hdf5_basename,
+    processed_wavelength_label,
     wl_folder_from_basename,
 )
 
@@ -147,3 +150,35 @@ def test_local_path_for_aia_basename(basename, year, root_dir, expected):
 def test_local_path_for_aia_basename_invalid_raises():
     with pytest.raises(ValueError, match="Not an AIA synoptic FITS basename"):
         local_path_for_aia_basename("bad_name.txt", "2010", "/data/staging")
+
+
+@pytest.mark.parametrize(
+    ("wl_folder", "expected"),
+    [
+        ("0171", "171A"),
+        ("0094", "94A"),
+        ("0304", "304A"),
+    ],
+)
+def test_processed_wavelength_label(wl_folder, expected):
+    assert processed_wavelength_label(wl_folder) == expected
+
+
+@pytest.mark.parametrize(
+    ("fits_basename", "expected"),
+    [
+        ("AIA20100515_1952_0171.fits", "20100515_1952_171A.hdf5"),
+        ("AIA20111225_2000_0094.fits", "20111225_2000_94A.hdf5"),
+    ],
+)
+def test_processed_hdf5_basename(fits_basename, expected):
+    assert processed_hdf5_basename(fits_basename) == expected
+
+
+def test_local_path_for_processed_hdf5():
+    path = local_path_for_processed_hdf5(
+        "AIA20100515_1952_0171.fits",
+        "2010",
+        "/data/processed",
+    )
+    assert path == "/data/processed/171A/2010/20100515_1952_171A.hdf5"

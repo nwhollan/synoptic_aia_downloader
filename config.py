@@ -12,6 +12,7 @@ DEFAULT_CONFIG_NAME = "config.yaml"
 REQUIRED_KEYS = (
     "staging_dir",
     "verified_dir",
+    "processed_dir",
     "reports_dir",
     "tmp_dir",
     "wavelengths",
@@ -26,6 +27,7 @@ REQUIRED_KEYS = (
 class PipelineConfig:
     staging_dir: str
     verified_dir: str
+    processed_dir: str
     reports_dir: str
     tmp_dir: str
     wavelengths: tuple[str, ...]
@@ -33,6 +35,7 @@ class PipelineConfig:
     start_date: str
     synoptic_base_url: str
     time_window: tuple[str, ...]
+    downscale: bool = True
 
     @property
     def wavelengths_csv(self) -> str:
@@ -98,9 +101,14 @@ def load_config(path: str | Path | None = None) -> PipelineConfig:
     if missing:
         raise ValueError(f"Missing config keys in {config_path}: {', '.join(missing)}")
 
+    downscale = data.get("downscale", True)
+    if not isinstance(downscale, bool):
+        raise ValueError("downscale must be a boolean")
+
     return PipelineConfig(
         staging_dir=str(Path(data["staging_dir"]).expanduser().resolve()),
         verified_dir=str(Path(data["verified_dir"]).expanduser().resolve()),
+        processed_dir=str(Path(data["processed_dir"]).expanduser().resolve()),
         reports_dir=str(Path(data["reports_dir"]).expanduser().resolve()),
         tmp_dir=str(Path(data["tmp_dir"]).expanduser().resolve()),
         wavelengths=_normalize_wavelengths(data["wavelengths"]),
@@ -108,6 +116,7 @@ def load_config(path: str | Path | None = None) -> PipelineConfig:
         start_date=str(data["start_date"]).strip(),
         synoptic_base_url=_normalize_url(data["synoptic_base_url"]),
         time_window=_normalize_time_window(data["time_window"]),
+        downscale=downscale,
     )
 
 
@@ -138,6 +147,8 @@ def apply_overrides(config: PipelineConfig, **overrides: Any) -> PipelineConfig:
             value = _normalize_url(value)
         elif key == "time_window":
             value = _normalize_time_window(list(value))
+        elif key == "downscale":
+            value = bool(value)
         else:
             value = (
                 str(value).strip()

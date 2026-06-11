@@ -69,3 +69,33 @@ def local_path_for_aia_basename(basename: str, year: str, root_dir: str) -> str:
     """Build {root_dir}/{year}/{wwww}/{basename} for an AIA FITS basename."""
     wl_folder = wl_folder_from_basename(basename)
     return os.path.join(root_dir, year, wl_folder, basename)
+
+
+def processed_wavelength_label(wl_folder: str) -> str:
+    """Map 4-digit wavelength folder to processed HDF5 band label (e.g. 0171 -> 171A)."""
+    return f"{wl_folder.lstrip('0')}A"
+
+
+def processed_hdf5_basename(fits_basename: str) -> str:
+    """
+    Map AIA FITS basename to processed HDF5 basename.
+
+    Example: AIA20100515_1952_0171.fits -> 20100515_1952_171A.hdf5
+    """
+    parsed = parse_aia_filename(fits_basename)
+    if parsed is None:
+        raise ValueError(f"Not an AIA synoptic FITS basename: {fits_basename!r}")
+    date_str, time_str, wl_code = parsed
+    wl_label = processed_wavelength_label(wl_code)
+    return f"{date_str}_{time_str}_{wl_label}.hdf5"
+
+
+def local_path_for_processed_hdf5(fits_basename: str, year: str, processed_dir: str) -> str:
+    """Build {processed_dir}/{171A}/{year}/{20100515_1952_171A.hdf5}."""
+    parsed = parse_aia_filename(fits_basename)
+    if parsed is None:
+        raise ValueError(f"Not an AIA synoptic FITS basename: {fits_basename!r}")
+    _date_str, _time_str, wl_code = parsed
+    wl_label = processed_wavelength_label(wl_code)
+    hdf5_name = processed_hdf5_basename(fits_basename)
+    return os.path.join(processed_dir, wl_label, year, hdf5_name)

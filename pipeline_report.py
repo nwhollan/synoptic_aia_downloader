@@ -52,6 +52,14 @@ def log_verified(report: PipelineReport, day: str) -> None:
     report.log(f"VERIFIED {day}")
 
 
+def log_processed(report: PipelineReport, label: str) -> None:
+    report.log(f"PROCESSED {label}")
+
+
+def log_process_error(report: PipelineReport, label: str, error: str) -> None:
+    report.log(f"ERROR {label}: {error}")
+
+
 def log_skipped_missing(report: PipelineReport, day: str, wavelengths: list[str] | tuple[str, ...]) -> None:
     report.log(f"SKIPPED {day} missing: {', '.join(wavelengths)}")
 

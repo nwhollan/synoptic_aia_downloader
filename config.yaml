@@ -2,8 +2,11 @@
 
 staging_dir: ./data/aia/staging
 verified_dir: ./data/aia/verified
+processed_dir: ./data/aia/processed
 reports_dir: ./data/aia/reports
 tmp_dir: ./data/aia/tmp
+
+downscale: true
 
 wavelengths:
   - "0094"

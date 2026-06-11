@@ -13,6 +13,7 @@ from config import PipelineConfig, apply_overrides, load_config
 MINIMAL_CONFIG = {
     "staging_dir": "./data/staging",
     "verified_dir": "./data/verified",
+    "processed_dir": "./data/processed",
     "reports_dir": "./data/reports",
     "tmp_dir": "./data/tmp",
     "wavelengths": ["94", "171"],
@@ -36,6 +37,8 @@ def test_load_config_normalizes_values(tmp_path):
 
     assert cfg.staging_dir.endswith("/data/staging")
     assert cfg.verified_dir.endswith("/data/verified")
+    assert cfg.processed_dir.endswith("/data/processed")
+    assert cfg.downscale is True
     assert cfg.wavelengths == ("0094", "0171")
     assert cfg.target_time == "1952"
     assert cfg.start_date == "2010-05-14"
